@@ -1,31 +1,16 @@
-use crate::managers::ManagerKind;
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum RiskLevel {
-    Normal,
-    Caution,
-    Critical,
-}
-
-#[derive(Clone, Debug)]
-pub struct RiskInfo {
-    pub level: RiskLevel,
-    pub reason: Option<&'static str>,
-}
+use crate::engine::models::{BackendKind, RiskInfo, RiskLevel};
 
 /// Validates a single package identifier to prevent empty names, flag injection,
-/// control characters, or shell/argument hazards.
+/// path traversal, control characters, or argument hazards.
 pub fn is_valid_package_id(id: &str) -> bool {
     if id.is_empty() || id.len() > 255 {
         return false;
     }
-    if id.starts_with('-') || id.starts_with('.') && id == ".." {
+    if id.starts_with('-') || id == "." || id == ".." {
         return false;
     }
-    id.chars().all(|c| {
-        c.is_ascii_alphanumeric()
-            || matches!(c, '.' | '+' | '-' | '_' | ':' | '@')
-    })
+    id.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_' | ':' | '@'))
 }
 
 pub fn validate_package_ids(ids: &[String]) -> Result<(), Vec<String>> {
@@ -41,17 +26,13 @@ pub fn validate_package_ids(ids: &[String]) -> Result<(), Vec<String>> {
     }
 }
 
-/// Classifies a package by how dangerous its removal could be to system stability.
-pub fn classify_risk(pkg_name: &str, manager: ManagerKind) -> RiskInfo {
-    if manager == ManagerKind::Flatpak {
-        return RiskInfo {
-            level: RiskLevel::Normal,
-            reason: None,
-        };
+/// Classifies a package by how dangerous removing it is to system bootability/stability.
+pub fn classify_risk(pkg_name: &str, backend: BackendKind) -> RiskInfo {
+    if backend == BackendKind::Flatpak {
+        return RiskInfo::default();
     }
 
     let name = pkg_name.to_ascii_lowercase();
-    // Strip Debian multiarch suffix like ":amd64"
     let base = name.split(':').next().unwrap_or(&name);
 
     let critical_exact: &[(&str, &str)] = &[
@@ -59,6 +40,7 @@ pub fn classify_risk(pkg_name: &str, manager: ManagerKind) -> RiskInfo {
         ("linux-lts", "Linux LTS kernel"),
         ("linux-zen", "Linux Zen kernel"),
         ("linux-hardened", "Linux Hardened kernel"),
+        ("linux-cachyos", "CachyOS Linux kernel"),
         ("linux-image-amd64", "Linux kernel meta-package"),
         ("kernel", "Linux kernel"),
         ("kernel-core", "Linux kernel core"),
@@ -105,7 +87,10 @@ pub fn classify_risk(pkg_name: &str, manager: ManagerKind) -> RiskInfo {
         }
     }
 
-    if base.starts_with("linux-image-") || base.starts_with("kernel-core-") {
+    if base.starts_with("linux-image-")
+        || base.starts_with("kernel-core-")
+        || (base.starts_with("linux-cachyos") && !base.ends_with("-headers"))
+    {
         return RiskInfo {
             level: RiskLevel::Critical,
             reason: Some("Linux kernel image"),
@@ -115,6 +100,8 @@ pub fn classify_risk(pkg_name: &str, manager: ManagerKind) -> RiskInfo {
     let caution_exact: &[(&str, &str)] = &[
         ("grub", "Bootloader"),
         ("grub2", "Bootloader"),
+        ("limine", "Bootloader"),
+        ("refind", "UEFI Boot Manager"),
         ("efibootmgr", "UEFI boot manager"),
         ("mkinitcpio", "Initramfs generator"),
         ("dracut", "Initramfs generator"),
@@ -140,6 +127,7 @@ pub fn classify_risk(pkg_name: &str, manager: ManagerKind) -> RiskInfo {
         ("seatd", "Seat management daemon"),
         ("nvidia", "NVIDIA GPU driver"),
         ("nvidia-dkms", "NVIDIA GPU driver"),
+        ("nvidia-open", "NVIDIA GPU driver"),
         ("ufw", "Firewall"),
         ("nftables", "Firewall framework"),
         ("iptables", "Firewall framework"),
@@ -162,10 +150,7 @@ pub fn classify_risk(pkg_name: &str, manager: ManagerKind) -> RiskInfo {
         };
     }
 
-    RiskInfo {
-        level: RiskLevel::Normal,
-        reason: None,
-    }
+    RiskInfo::default()
 }
 
 #[cfg(test)]
@@ -173,7 +158,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_package_ids() {
+    fn validates_ids_strictly() {
         assert!(is_valid_package_id("firefox"));
         assert!(is_valid_package_id("org.mozilla.firefox"));
         assert!(is_valid_package_id("g++"));
@@ -183,31 +168,32 @@ mod tests {
         assert!(!is_valid_package_id(""));
         assert!(!is_valid_package_id("-rf"));
         assert!(!is_valid_package_id("--noconfirm"));
+        assert!(!is_valid_package_id(".."));
         assert!(!is_valid_package_id("foo bar"));
         assert!(!is_valid_package_id("foo;rm"));
         assert!(!is_valid_package_id("foo\0bar"));
     }
 
     #[test]
-    fn classifies_critical_and_normal() {
+    fn classifies_risk_tiers() {
         assert_eq!(
-            classify_risk("systemd", ManagerKind::Pacman).level,
+            classify_risk("systemd", BackendKind::Pacman).level,
             RiskLevel::Critical
         );
         assert_eq!(
-            classify_risk("libc6:amd64", ManagerKind::Apt).level,
+            classify_risk("linux-cachyos", BackendKind::Pacman).level,
             RiskLevel::Critical
         );
         assert_eq!(
-            classify_risk("networkmanager", ManagerKind::Pacman).level,
+            classify_risk("networkmanager", BackendKind::Pacman).level,
             RiskLevel::Caution
         );
         assert_eq!(
-            classify_risk("firefox", ManagerKind::Pacman).level,
+            classify_risk("firefox", BackendKind::Pacman).level,
             RiskLevel::Normal
         );
         assert_eq!(
-            classify_risk("systemd", ManagerKind::Flatpak).level,
+            classify_risk("systemd", BackendKind::Flatpak).level,
             RiskLevel::Normal
         );
     }
