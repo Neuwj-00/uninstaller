@@ -1,6 +1,6 @@
 # Maintainer: Neuwj <Neuwj@linuxmail.org>
 pkgname=uninstaller
-pkgver=2.2.0
+pkgver=3.0.0
 pkgrel=1
 pkgdesc="A minimal and modern terminal package uninstaller written in Rust"
 arch=('x86_64')
@@ -9,7 +9,7 @@ license=('GPL3')
 depends=('gcc-libs')
 makedepends=('cargo')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/Neuwj-00/uninstaller/archive/refs/tags/$pkgver.tar.gz")
-sha256sums=('652dc69c0b87f8948729f7510a846e67efdec9f53f35cb097ea0cc98c57f72c8')
+sha256sums=('a952b5b9cf21b36c3567b4cd0fac0a8360046ad3595e028fee967d2daa29f554')
 
 build() {
   cd "$pkgname-$pkgver"
